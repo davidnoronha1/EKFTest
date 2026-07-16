@@ -1,0 +1,94 @@
+# Dual-EKF GPS setup (the standard robot_localization pattern for fusing
+# GPS without wheel odometry):
+#   ekf_local (IMU only) -> /odometry/filtered/local
+#   navsat_transform (GPS + IMU + odometry/filtered/local) -> /odometry/gps
+#   ekf_filter_node (IMU + odometry/gps) -> /odometry/filtered  (final estimate)
+#
+# navsat_transform_node unconditionally requires an odometry/filtered input
+# before it will publish anything (it uses it to learn the odom/base_link
+# frame ids and, internally, to gate its "transform_good_" state) -- with
+# only one EKF, that EKF would need navsat_transform's own output as an
+# input, a circular dependency that never resolves. ekf_local exists purely
+# to bootstrap that loop; its own (IMU-only, driftier) estimate is not used
+# for anything else.
+#
+# robot_localization is built from source with a patch for a sim-time
+# startup deadlock -- see docker/robot_localization_955.patch and the
+# Dockerfile comment next to where it's applied.
+
+ekf_local:
+  ros__parameters:
+    frequency: 30.0
+    two_d_mode: true
+    publish_tf: false
+    map_frame: map
+    odom_frame: car_odom
+    base_link_frame: car
+    world_frame: car_odom
+
+    imu0: imu
+    imu0_config: [false, false, false,
+                  false, false, true,
+                  false, false, false,
+                  false, false, true,
+                  true,  true,  false]
+    imu0_differential: false
+    imu0_relative: false
+    imu0_queue_size: 10
+    imu0_remove_gravitational_acceleration: true
+
+navsat_transform:
+  ros__parameters:
+    frequency: 10.0
+    delay: 0.0
+    magnetic_declination_radians: 0.0
+    zero_altitude: false
+    broadcast_utm_transform: false
+    publish_filtered_gps: true
+    # The car spawns at yaw=0 in a world already defined as ENU, so a fixed
+    # zero yaw_offset is correct without needing to derive heading from
+    # ekf_local's (IMU-only, unreliable-for-yaw-drift) estimate.
+    use_odometry_yaw: false
+    yaw_offset: 0.0
+    # Deliberately NOT using a manual `datum` parameter + wait_for_datum:true
+    # here: this version of navsat_transform_node never initializes its UTM
+    # zone on that code path (it's only set via the /datum/set_utm_zone
+    # service), so utm_zone_ stays at its default of 0 -- which GeographicLib
+    # treats as "force UPS/polar projection" regardless of actual latitude,
+    # producing a "more than 20d from N pole" error on every fix. The
+    # default first-fix-based datum (wait_for_datum: false) goes through
+    # gpsFixCallback's auto zone-selection instead and doesn't hit this.
+    wait_for_datum: false
+
+ekf_filter_node:
+  ros__parameters:
+    frequency: 30.0
+    two_d_mode: true
+    publish_tf: true
+    map_frame: map
+    odom_frame: car_odom
+    base_link_frame: car
+    world_frame: car_odom
+
+    # GPS position (converted to local ENU by navsat_transform) -- x, y only
+    odom0: odometry/gps
+    odom0_config: [true,  true,  false,
+                   false, false, false,
+                   false, false, false,
+                   false, false, false,
+                   false, false, false]
+    odom0_differential: false
+    odom0_relative: false
+    odom0_queue_size: 10
+
+    # IMU: yaw + yaw rate + linear acceleration x/y
+    imu0: imu
+    imu0_config: [false, false, false,
+                  false, false, true,
+                  false, false, false,
+                  false, false, true,
+                  true,  true,  false]
+    imu0_differential: false
+    imu0_relative: false
+    imu0_queue_size: 10
+    imu0_remove_gravitational_acceleration: true

@@ -1,0 +1,19 @@
+services:
+  sim:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: car_sim:latest
+    container_name: car_sim
+    env_file:
+      - .env
+    environment:
+      - QT_X11_NO_MITSHM=1
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ./results:/workspace/results
+      - ./config:/workspace/config:ro
+    devices:
+      - /dev/dri:/dev/dri
+    network_mode: host
+    ipc: host

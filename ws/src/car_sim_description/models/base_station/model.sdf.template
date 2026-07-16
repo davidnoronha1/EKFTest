@@ -1,0 +1,53 @@
+<?xml version="1.0" ?>
+<sdf version="1.9">
+  <model name="base_station">
+    <static>true</static>
+    <link name="mast">
+      <visual name="visual">
+        <geometry>
+          <cylinder><radius>0.05</radius><length>1.0</length></cylinder>
+        </geometry>
+        <material>
+          <ambient>0.9 0.6 0.0 1</ambient>
+          <diffuse>0.9 0.6 0.0 1</diffuse>
+        </material>
+      </visual>
+      <collision name="collision">
+        <geometry>
+          <cylinder><radius>0.05</radius><length>1.0</length></cylinder>
+        </geometry>
+      </collision>
+
+      <!-- Static reference receiver: standalone (non-differential) GPS
+           noise level -- see .env / config/noise_profiles.yaml. Published
+           for comparison/visualization only; not used to correct the rover
+           in this simulation (see plan notes on RTK modeling depth). -->
+      <sensor name="navsat_sensor" type="navsat">
+        <always_on>true</always_on>
+        <update_rate>${GNSS_BASE_UPDATE_RATE}</update_rate>
+        <topic>navsat/base</topic>
+        <navsat>
+          <position_sensing>
+            <!-- stddev in degrees, not metres -- see gazebosim/gz-sensors#325.
+                 GNSS_BASE_HORIZ_STDDEV_DEG is derived from the metres value
+                 in .env by docker/entrypoint.sh. -->
+            <horizontal>
+              <noise type="gaussian"><mean>0.0</mean><stddev>${GNSS_BASE_HORIZ_STDDEV_DEG}</stddev></noise>
+            </horizontal>
+            <vertical>
+              <noise type="gaussian"><mean>0.0</mean><stddev>${GNSS_BASE_VERT_STDDEV}</stddev></noise>
+            </vertical>
+          </position_sensing>
+          <velocity_sensing>
+            <horizontal>
+              <noise type="gaussian"><mean>0.0</mean><stddev>${GNSS_BASE_VEL_STDDEV}</stddev></noise>
+            </horizontal>
+            <vertical>
+              <noise type="gaussian"><mean>0.0</mean><stddev>${GNSS_BASE_VEL_STDDEV}</stddev></noise>
+            </vertical>
+          </velocity_sensing>
+        </navsat>
+      </sensor>
+    </link>
+  </model>
+</sdf>

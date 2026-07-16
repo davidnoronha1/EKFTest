@@ -1,0 +1,59 @@
+# ---------------------------------------------------------------------------
+# Reference only -- this file documents where the Gaussian noise numbers in
+# `.env` come from. The simulation reads `.env`, not this file; if you change
+# a value here, copy it into `.env` too.
+#
+# Note: all *_HORIZ_STDDEV values below are in metres, as SDF's navsat sensor
+# spec intends. Gazebo Harmonic has a known bug (gazebosim/gz-sensors#325)
+# where horizontal position noise is actually applied in degrees internally;
+# docker/entrypoint.sh converts the metres value to a degree-equivalent
+# before rendering the SDF, so you never need to think about it here.
+# ---------------------------------------------------------------------------
+
+imu:
+  description: >
+    Chassis-mounted IMU. Gaussian noise applied per-axis to angular velocity
+    (gyro) and linear acceleration (accelerometer) by Gazebo's imu sensor.
+  profiles:
+    automotive_grade_mems:
+      gyro_stddev_rad_s: 0.0009
+      accel_stddev_m_s2: 0.017
+      note: "Default in .env. Typical automotive ESC-grade MEMS IMU."
+    consumer_grade_mems:
+      gyro_stddev_rad_s: 0.01
+      accel_stddev_m_s2: 0.08
+      note: "Cheaper MEMS (e.g. phone-grade), noisier gyro/accel."
+    tactical_grade:
+      gyro_stddev_rad_s: 0.00005
+      accel_stddev_m_s2: 0.002
+      note: "Higher-end tactical IMU, much lower noise floor."
+
+gnss_rover:
+  description: >
+    GNSS receiver on the car. Assumed capable of an RTK-fixed solution when
+    the base station correction stream is available (modeled here purely as
+    a lower noise floor -- see plan notes on RTK modeling depth).
+  profiles:
+    rtk_fixed:
+      horizontal_stddev_m: 0.015
+      vertical_stddev_m: 0.03
+      note: "Default in .env. Typical RTK-fixed accuracy."
+    rtk_float:
+      horizontal_stddev_m: 0.3
+      vertical_stddev_m: 0.5
+      note: "Use to model degraded/losing RTK fix, e.g. near overpasses/trees."
+    standalone_gps:
+      horizontal_stddev_m: 1.5
+      vertical_stddev_m: 3.0
+      note: "No corrections at all -- same as the base station profile below."
+
+gnss_base_station:
+  description: >
+    Static reference receiver at a known, fixed position. Not used to
+    mathematically correct the rover in this simulation -- see plan notes.
+    Published for comparison/visualization only.
+  profiles:
+    standalone_gps:
+      horizontal_stddev_m: 1.5
+      vertical_stddev_m: 3.0
+      note: "Default in .env."
