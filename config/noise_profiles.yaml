@@ -32,7 +32,7 @@ gnss_rover:
   description: >
     GNSS receiver on the car. Assumed capable of an RTK-fixed solution when
     the base station correction stream is available (modeled here purely as
-    a lower noise floor -- see plan notes on RTK modeling depth).
+    a lower noise floor -- see "How RTK is modelled" in README.md).
   profiles:
     rtk_fixed:
       horizontal_stddev_m: 0.015
@@ -50,7 +50,7 @@ gnss_rover:
 gnss_base_station:
   description: >
     Static reference receiver at a known, fixed position. Not used to
-    mathematically correct the rover in this simulation -- see plan notes.
+    mathematically correct the rover in this simulation -- see README.md.
     Published for comparison/visualization only.
   profiles:
     standalone_gps:

@@ -1,88 +1,109 @@
-# Car Sensor Accuracy Simulation
+# EKFTest: GNSS + IMU Sensor-Fusion Accuracy Simulator
 
-Gazebo (Harmonic) + ROS 2 (Jazzy) simulation of a car fitted with an IMU and
-an RTK-grade GNSS receiver, plus a static RTK base station, to evaluate
-whether that sensor package is accurate enough before committing to real
-hardware.
+A Dockerised Gazebo Harmonic + ROS 2 Jazzy simulation that answers one
+question before you buy hardware: *if I put this IMU and this RTK GNSS
+receiver on a car and fuse them with an EKF, how accurate is the position
+estimate?*
 
-- The car drives a smooth, randomly generated non-linear path (constant
-  forward speed, curvature = a sum of a few random-period sinusoids) for a
-  configurable total distance (`TRAJECTORY_DISTANCE_M` in `.env`, default
-  1300m), then stops. Set `TRAJECTORY_SEED` to a fixed integer to reproduce
-  the same path across runs.
-- Its IMU and GNSS report noisy measurements (independent Gaussian noise per
-  axis, configured in `.env`).
-- `robot_localization`'s `navsat_transform_node` + a dual-EKF chain (see
-  `ws/src/car_sim_bringup/config/ekf.yaml`) fuses IMU + rover GNSS into a
-  pose estimate (`/odometry/filtered`). The stock ROS 2 Jazzy apt package
-  has a startup deadlock with `use_sim_time` (`ekf_node` and
-  `navsat_transform_node` block forever on "Waiting for clock to start...",
-  since they wait on the clock inside their own constructor, before their
-  executor is spinning to deliver the very `/clock` message that wait is
-  blocking on). This is fixed upstream but unreleased --
-  [cra-ros-pkg/robot_localization#955](https://github.com/cra-ros-pkg/robot_localization/pull/955)
-  -- so the Dockerfile builds `robot_localization` from source
-  (`jazzy-devel` branch) with that patch applied
-  (`docker/robot_localization_955.patch`) instead of installing the apt
-  package.
-- An analysis node compares that estimate against Gazebo's noise-free
-  ground-truth pose and reports mean/RMSE/max 2D position error, saving a
-  CSV + plot to `results/`.
-- The whole run is also captured to a rosbag (`results/bag_<timestamp>/`)
-  covering the estimate, ground truth, and raw sensor topics, so it can be
-  replayed or re-plotted later independent of the live CSV.
+A simulated car drives a random, smooth route. Its IMU and GNSS sensors
+produce noisy readings at the noise levels you set. `robot_localization`
+fuses those readings with an Extended Kalman Filter (EKF). The fused pose
+is then scored against Gazebo's noise-free ground truth. Each run produces
+a CSV, a summary (mean / RMSE / max 2D error), a plot and a rosbag.
 
-RTK is modeled as a noise profile, not literal differential correction:
-Gazebo has no carrier-phase RTK model, so the rover GNSS simply uses
-RTK-fixed-level noise (~1-2cm) while the base station uses standalone-GPS
-noise (~1.5-3m) for reference/comparison.
+<!-- TODO: add a screenshot of the Gazebo window and a sample
+     results/run_<timestamp>_plot.png here -->
+
+## Why it's interesting
+
+- **Hardware trade-off study in simulation.** All sensor noise lives in
+  `.env` (IMU gyro/accel sigma, rover and base GNSS horizontal/vertical/velocity
+  sigma, update rates). Comparing automotive vs consumer MEMS, or RTK-fixed
+  vs RTK-float vs standalone GPS, means editing one file. The image does
+  not need a rebuild. `config/noise_profiles.yaml` lists reference values
+  for each sensor grade.
+- **Dual-EKF GPS fusion without wheel odometry.** This uses the standard
+  `robot_localization` pattern. An IMU-only `ekf_local` exists only to
+  bootstrap `navsat_transform_node`, because it will not publish until it
+  sees filtered odometry. `navsat_transform` turns GPS fixes into local ENU
+  odometry. A second `ekf_filter_node` fuses IMU and GPS odometry into the
+  final `/odometry/filtered`. The reasoning is documented in
+  `ws/src/car_sim_bringup/config/ekf.yaml`.
+- **Upstream bugs found and worked around:**
+  - **`robot_localization` sim-time deadlock.** With `use_sim_time`,
+    `ekf_node` and `navsat_transform_node` wait for the clock inside their
+    constructors, before their executor spins. Nothing then delivers
+    `/clock`, so they wait forever. The Dockerfile builds
+    `robot_localization` (`jazzy-devel`) from source and applies the fix
+    from upstream PR
+    [cra-ros-pkg/robot_localization#955](https://github.com/cra-ros-pkg/robot_localization/pull/955)
+    (`docker/robot_localization_955.patch`).
+  - **Gazebo NavSat noise in degrees.** Gazebo applies horizontal NavSat
+    noise in *degrees* instead of metres
+    ([gazebosim/gz-sensors#325](https://github.com/gazebosim/gz-sensors/issues/325)).
+    `docker/entrypoint.sh` converts the metre values in `.env` to their
+    degree equivalent before rendering the SDF.
+  - **Bad UTM zone with a manual datum.** A manual `datum` leaves
+    `navsat_transform`'s UTM zone uninitialised, which causes polar-projection
+    errors. The config uses the first-fix datum instead.
+- **Reproducible random routes.** The trajectory node sends `/cmd_vel` at
+  a constant 1.5 m/s. Curvature is a sum of four random-period sinusoids,
+  with amplitudes normalised so the yaw rate stays within 0.3 rad/s. The
+  route is smooth and never repeats exactly. Set `TRAJECTORY_SEED` to get
+  the same route every run. The run ends after `TRAJECTORY_DISTANCE_M`
+  metres, and the ground plane is sized to fit the route.
+- **Self-terminating runs.** When the analysis node finishes writing
+  results, the launch file shuts down the whole graph. `docker compose up`
+  therefore works for unattended batch runs, and `HEADLESS=1` runs Gazebo
+  without a GUI.
+
+## How RTK is modelled
+
+Gazebo has no carrier-phase RTK model. RTK is therefore modelled only as
+a noise level. The rover GNSS uses RTK-fixed noise (about 1.5 cm
+horizontal). The static base station publishes standalone-GPS noise
+(about 1.5 m) for comparison, and it does **not** send differential
+corrections to the rover.
+
+## Tech stack
+
+ROS 2 Jazzy, Gazebo Harmonic (`ros_gz_sim`, `ros_gz_bridge`, DiffDrive,
+NavSat/IMU sensors, OdometryPublisher for ground truth),
+`robot_localization` (EKF + `navsat_transform`), Python (rclpy, rosbag2_py,
+matplotlib), Docker / docker compose, `envsubst`-templated SDF.
 
 ## Run it
+
+Requirements: Docker with compose, and an X11 display for the GUI (or set
+`HEADLESS=1` in `.env`). The compose file passes through `/dev/dri` for
+GPU rendering. Set `LIBGL_ALWAYS_SOFTWARE=1` if no GPU is reachable from
+the container.
 
 ```bash
 xhost +local:docker   # allow the container to open windows on your X display
 docker compose up --build
 ```
 
-This opens the Gazebo GUI showing the car driving a random smooth path past
-the orange base station mast. Once it has covered `TRAJECTORY_DISTANCE_M`
-metres (default 1300m; `RUN_DURATION_S` is just a safety cap in case
-something stalls the car short of that), the analysis node writes
-`results/run_<timestamp>.csv`, `..._summary.txt` and `..._plot.png`, the
-rosbag at `results/bag_<timestamp>/` is finalized, and the container exits.
+Gazebo opens and shows the car driving past the orange base-station mast.
+When the car has covered `TRAJECTORY_DISTANCE_M` (default 1300 m), the run
+writes these files to `results/`, and then the container exits:
 
-## Trying different sensor grades
+- `run_<timestamp>.csv`: per-sample ground truth, estimate and error
+- `run_<timestamp>_summary.txt`: sample count, path length, mean/RMSE/max 2D error
+- `run_<timestamp>_plot.png`: trajectory overlay and error over time
+- `bag_<timestamp>/`: rosbag of `/clock`, `/tf`, `/imu`, `/navsat/*`,
+  `/odometry/*` and ground truth
 
-Edit `.env` (see `config/noise_profiles.yaml` for reference numbers) and
-rerun:
+`RUN_DURATION_S` is a safety cap in case the car stalls.
 
-```bash
-docker compose up --build
-```
+### Trying different sensor grades
 
-No rebuild of the ROS/Gazebo image is required for noise changes alone —
-the SDF sensor definitions are templated with `envsubst` from `.env` at
-container start (`docker/entrypoint.sh`). `--build` is only needed if you
-change code/launch files; for pure `.env` edits `docker compose up` is
-enough.
+Edit `.env` (using `config/noise_profiles.yaml` as a reference) and run
+`docker compose up` again. Use `--build` only if you changed code or
+launch files. The SDF sensor definitions are re-rendered from `.env` with
+`envsubst` every time the container starts.
 
-For batch runs (e.g. sweeping several noise profiles overnight) or
-environments without an X11 display, set `HEADLESS=1` in `.env` to run
-Gazebo server-only, no GUI window.
-
-## Changing the route
-
-Edit `TRAJECTORY_DISTANCE_M` in `.env` to drive a longer or shorter path
-(this also resizes the ground plane to fit it, via `docker/entrypoint.sh`).
-Every run drives a different random path unless you pin `TRAJECTORY_SEED` to
-a fixed integer.
-
-## Plotting a run from its rosbag
-
-Each run writes `results/bag_<timestamp>/` alongside the CSV/plot the
-analysis node produces live. To re-plot estimate vs. ground truth from the
-bag (e.g. to eyeball a specific run again, or compare bags from different
-`.env` settings) run, inside the container:
+### Re-plotting a run from its rosbag
 
 ```bash
 docker compose run --rm sim bash -c \
@@ -90,31 +111,37 @@ docker compose run --rm sim bash -c \
    ros2 run car_sim_analysis plot_bag --bag /workspace/results/bag_<timestamp>"
 ```
 
-This writes `<timestamp>_bagplot.png` (trajectory + error-over-time, same
-layout as the live plot), plus a matching CSV and summary, next to the bag
-in `results/`.
+This writes `<timestamp>_bagplot.png` and a matching CSV and summary next
+to the bag.
 
-## Layout
+## Project structure
 
-- `ws/src/car_sim_description` — world + car + base-station SDF templates
-  (Gaussian noise placeholders filled in from `.env` at startup).
-- `ws/src/car_sim_bringup` — launch file, `ros_gz_bridge` topic map,
-  `robot_localization` EKF config.
-- `ws/src/car_sim_trajectory` — publishes the randomly generated driving
-  pattern.
-- `ws/src/car_sim_analysis` — `accuracy_logger` (live ground-truth-vs-estimate
-  error logger) and `plot_bag` (re-plots a run from its rosbag).
-- `docker/robot_localization_955.patch` — sim-time startup deadlock fix,
-  applied when building `robot_localization` from source (see above).
-- `results/` — CSV/plot/summary output and `bag_<timestamp>/` rosbags
-  (bind-mounted to the host).
+```
+.env                         sensor noise, route and run parameters (no secrets)
+config/noise_profiles.yaml   reference noise values per sensor grade
+docker/
+  Dockerfile                 ROS 2 Jazzy desktop + ros_gz + patched robot_localization
+  entrypoint.sh              renders SDF templates from .env, NavSat deg/m fix
+  robot_localization_955.patch
+ws/src/
+  car_sim_description/       world, car and base-station SDF templates
+  car_sim_bringup/           launch file, ros_gz_bridge map, EKF config
+  car_sim_trajectory/        random smooth-path /cmd_vel publisher
+  car_sim_analysis/          accuracy_logger (live) and plot_bag (offline)
+results/                     outputs (bind-mounted, git-ignored)
+```
 
 ## Troubleshooting
 
-If `/imu` or `/navsat/...` topics don't show up on the ROS side, check the
-actual Gazebo topic names and fix `ws/src/car_sim_bringup/config/bridge.yaml`
-accordingly:
+If `/imu` or `/navsat/...` does not appear on the ROS side, check the real
+Gazebo topic names and adjust `ws/src/car_sim_bringup/config/bridge.yaml`:
 
 ```bash
 docker compose exec sim bash -c "source /opt/ros/jazzy/setup.bash && gz topic -l"
 ```
+
+## Credits
+
+`docker/robot_localization_955.patch` comes from the upstream
+`robot_localization` pull request linked above. `robot_localization` is
+BSD-3-Clause licensed.
