@@ -142,6 +142,9 @@ docker compose exec sim bash -c "source /opt/ros/jazzy/setup.bash && gz topic -l
 
 ## Credits
 
-`docker/robot_localization_955.patch` comes from the upstream
-`robot_localization` pull request linked above. `robot_localization` is
-BSD-3-Clause licensed.
+- `docker/robot_localization_955.patch` is from [cra-ros-pkg/robot_localization#955](https://github.com/cra-ros-pkg/robot_localization/pull/955) ("Fix sim clock deadlock") by [kaidokert](https://github.com/kaidokert). `robot_localization` is BSD-3-Clause licensed.
+- Built on [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/), [Gazebo Harmonic](https://gazebosim.org), [robot_localization](https://github.com/cra-ros-pkg/robot_localization) and [ros_gz](https://github.com/gazebosim/ros_gz).
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled upstream patch keeps its BSD-3-Clause license.
